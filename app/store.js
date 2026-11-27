@@ -8,6 +8,11 @@ import { BILLS, CATEGORIES, GOALS, HOUSEHOLD, MONTHS, PLANNED, TRANSACTIONS } fr
 
 const KEY = 'homeledger-v1';
 
+// ---- saved state ----------------------------------------------------------
+
+// The saved blob is one JSON object with a fixed shape. Each field is read
+// through a guard so a half-written or hand-edited blob can never crash
+// the site: a wrong type falls back to the empty value for that field.
 function loadSaved() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -15,6 +20,15 @@ function loadSaved() {
   } catch {
     return {};
   }
+}
+
+function loadList(saved, field) {
+  return Array.isArray(saved[field]) ? saved[field] : [];
+}
+
+function loadMap(saved, field) {
+  const v = saved[field];
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 }
 
 function saveAll(saved) {
@@ -29,12 +43,12 @@ const saved = loadSaved();
 
 // Added transactions (beyond the seed) and ids of seed transactions deleted.
 export const state = {
-  addedTx: Array.isArray(saved.addedTx) ? saved.addedTx : [],
-  deletedTxIds: Array.isArray(saved.deletedTxIds) ? saved.deletedTxIds : [],
-  billPaid: saved.billPaid && typeof saved.billPaid === 'object' ? saved.billPaid : {},
-  addedBills: Array.isArray(saved.addedBills) ? saved.addedBills : [],
-  goalAdded: saved.goalAdded && typeof saved.goalAdded === 'object' ? saved.goalAdded : {},
-  plannedEdits: saved.plannedEdits && typeof saved.plannedEdits === 'object' ? saved.plannedEdits : {},
+  addedTx: loadList(saved, 'addedTx'),
+  deletedTxIds: loadList(saved, 'deletedTxIds'),
+  billPaid: loadMap(saved, 'billPaid'),
+  addedBills: loadList(saved, 'addedBills'),
+  goalAdded: loadMap(saved, 'goalAdded'),
+  plannedEdits: loadMap(saved, 'plannedEdits'),
 };
 
 export function persist() {
@@ -58,34 +72,46 @@ export function resetAll() {
   persist();
 }
 
-// ---- derived data -------------------------------------------------------
+// ---- shared list math -----------------------------------------------------
+
+function sumAmounts(list) {
+  return list.reduce((sum, t) => sum + t.amount, 0);
+}
+
+function ofType(list, type) {
+  return list.filter((t) => t.type === type);
+}
+
+function inMonth(list, month) {
+  return list.filter((t) => t.month === month);
+}
+
+function sortNewestFirst(list) {
+  return list.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+// ---- derived data ---------------------------------------------------------
 
 export function allTransactions() {
   const deleted = new Set(state.deletedTxIds);
   const list = TRANSACTIONS.filter((t) => !deleted.has(t.id)).concat(state.addedTx);
-  return list.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  return sortNewestFirst(list);
 }
 
 export function monthTransactions(month) {
-  return allTransactions().filter((t) => t.month === month);
+  return inMonth(allTransactions(), month);
 }
 
 export function monthIncome(month) {
-  return monthTransactions(month)
-    .filter((t) => t.type === 'income')
-    .reduce((sum, t) => sum + t.amount, 0);
+  return sumAmounts(ofType(monthTransactions(month), 'income'));
 }
 
 export function monthSpent(month) {
-  return monthTransactions(month)
-    .filter((t) => t.type === 'expense')
-    .reduce((sum, t) => sum + t.amount, 0);
+  return sumAmounts(ofType(monthTransactions(month), 'expense'));
 }
 
 export function categorySpent(month, catId) {
-  return monthTransactions(month)
-    .filter((t) => t.type === 'expense' && t.cat === catId)
-    .reduce((sum, t) => sum + t.amount, 0);
+  return sumAmounts(monthTransactions(month).filter((t) => t.type === 'expense' && t.cat === catId));
 }
 
 export function plannedFor(month) {
@@ -119,7 +145,7 @@ export function billById(id) {
 }
 
 export function unpaidBillsTotal() {
-  return bills().filter((b) => !b.paid).reduce((sum, b) => sum + b.amount, 0);
+  return sumAmounts(bills().filter((b) => !b.paid));
 }
 
 export function goals() {
@@ -143,7 +169,7 @@ export function todayDay() {
   return Number(HOUSEHOLD.today.slice(8, 10));
 }
 
-// ---- mutations ----------------------------------------------------------
+// ---- mutations ------------------------------------------------------------
 
 export function addTransaction(tx) {
   const id = 'u' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
@@ -200,17 +226,22 @@ export function setPlanned(month, catId, amount) {
   persist();
 }
 
-// ---- formatting ----------------------------------------------------------
+// ---- formatting -----------------------------------------------------------
+
+function withSign(n, formatted) {
+  return (n < 0 ? '-' : '') + formatted;
+}
+
+function grouped(n, digits) {
+  return Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
 
 export function money(n) {
-  const sign = n < 0 ? '-' : '';
-  const abs = Math.abs(n);
-  return sign + '$' + abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return withSign(n, '$' + grouped(n, 2));
 }
 
 export function money0(n) {
-  const sign = n < 0 ? '-' : '';
-  return sign + '$' + Math.abs(Math.round(n)).toLocaleString('en-US');
+  return withSign(n, '$' + Math.abs(Math.round(n)).toLocaleString('en-US'));
 }
 
 export function pct(part, whole) {
@@ -218,8 +249,9 @@ export function pct(part, whole) {
   return Math.round((part / whole) * 100);
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 export function shortDate(iso) {
   const [, m, d] = iso.split('-');
-  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return names[Number(m) - 1] + ' ' + Number(d);
+  return SHORT_MONTHS[Number(m) - 1] + ' ' + Number(d);
 }

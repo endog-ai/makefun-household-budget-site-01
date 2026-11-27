@@ -1,6 +1,11 @@
 // HomeLedger router: hash routes, one page per section, every link in the
 // nav and in the pages leads somewhere real. After each render the page's
 // controls are wired here, in one place.
+//
+// Rendering, actions and forms are kept apart: ROUTES maps a hash to its
+// view, ACTIONS maps a data-action button to its handler, FORMS maps a
+// form to its submit handler. Adding a page, a button or a form means
+// adding one entry, not another branch in a long if/else chain.
 
 import { HOUSEHOLD } from './data.js';
 import {
@@ -17,26 +22,21 @@ const app = document.getElementById('app');
 // Transaction list filter, kept in memory while the page is open.
 const txState = { cat: '', q: '' };
 
-function renderTxList() {
-  const parts = parseHash();
-  const month = parts[1] || HOUSEHOLD.month;
-  const html = viewTransactions(month, txState.cat, txState.q);
-  const tmp = document.createElement('div');
-  tmp.innerHTML = html;
-  const panel = tmp.querySelectorAll('.panel')[1];
-  const current = document.querySelectorAll('.panel')[1];
-  if (panel && current) current.replaceWith(panel);
-  const input = document.getElementById('tx-q');
-  if (input) {
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-  }
-}
+// ---- routing ----------------------------------------------------------------
+
+const ROUTES = {
+  budget: (parts) => viewBudget(parts[1]),
+  tx: (parts) => viewTransactions(parts[1], txState.cat, txState.q),
+  bills: () => viewBills(),
+  goals: () => viewGoals(),
+  reports: () => viewReports(),
+  calc: () => viewCalculator(),
+  dash: () => viewDashboard(),
+};
 
 function parseHash() {
   const raw = (location.hash || '#/').replace(/^#/, '');
-  const parts = raw.split('/').filter(Boolean);
-  return parts;
+  return raw.split('/').filter(Boolean);
 }
 
 function routeKey(parts) {
@@ -53,15 +53,7 @@ function routeKey(parts) {
 function render() {
   const parts = parseHash();
   const key = routeKey(parts);
-  let html = '';
-  if (key === 'budget') html = viewBudget(parts[1]);
-  else if (key === 'tx') html = viewTransactions(parts[1], txState.cat, txState.q);
-  else if (key === 'bills') html = viewBills();
-  else if (key === 'goals') html = viewGoals();
-  else if (key === 'reports') html = viewReports();
-  else if (key === 'calc') html = viewCalculator();
-  else html = viewDashboard();
-  app.innerHTML = html;
+  app.innerHTML = ROUTES[key](parts);
   document.querySelectorAll('.site-nav a').forEach((a) => {
     a.classList.toggle('active', a.dataset.route === key);
   });
@@ -75,7 +67,24 @@ function rerenderKeepScroll() {
   window.scrollTo(0, y);
 }
 
-// ---- calculator wiring ------------------------------------------------------
+// Re-render only the transactions table (keeps the search box focused).
+function renderTxList() {
+  const parts = parseHash();
+  const month = parts[1] || HOUSEHOLD.month;
+  const html = viewTransactions(month, txState.cat, txState.q);
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const panel = tmp.querySelectorAll('.panel')[1];
+  const current = document.querySelectorAll('.panel')[1];
+  if (panel && current) current.replaceWith(panel);
+  const input = document.getElementById('tx-q');
+  if (input) {
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+}
+
+// ---- calculator ---------------------------------------------------------------
 
 // The 50/30/20 split sliders. The slider the user just moved keeps its
 // value; the other two share what is left, in proportion to where they were.
@@ -93,70 +102,88 @@ function clampSplit(key, value) {
   return Math.min(Math.max(value, r.min), r.max);
 }
 
-function splitCalc(movedId) {
-  const incomeEl = document.getElementById('split-income');
-  const els = {
+function readSplitEls() {
+  return {
+    income: document.getElementById('split-income'),
     needs: document.getElementById('split-needs'),
     wants: document.getElementById('split-wants'),
     savings: document.getElementById('split-savings'),
   };
-  if (!incomeEl || !els.needs) return;
-  const income = Number(incomeEl.value) || 0;
-  const vals = {
+}
+
+function readSplitValues(els) {
+  return {
     needs: Number(els.needs.value),
     wants: Number(els.wants.value),
     savings: Number(els.savings.value),
   };
+}
+
+// Share `rest` between the two sliders the user did not move, in proportion
+// to where they were, keeping each inside its own range.
+function shareRest(vals, moved, rest) {
+  const others = SPLIT_KEYS.filter((k) => k !== moved);
+  const sum = vals[others[0]] + vals[others[1]];
+  let first = sum > 0 ? Math.round((vals[others[0]] / sum) * rest) : Math.round(rest / 2);
+  first = clampSplit(others[0], first);
+  let second = clampSplit(others[1], rest - first);
+  first = clampSplit(others[0], rest - second);
+  return { [others[0]]: first, [others[1]]: rest - first };
+}
+
+function rebalanceSplit(vals, movedId) {
   const moved = movedId ? movedId.replace('split-', '') : 'needs';
-  if (SPLIT_KEYS.includes(moved)) {
-    // The slider just moved keeps its value; the other two share what is
-    // left, in proportion to where they were. Moving the income slider
-    // leaves the split alone — only the amounts change.
-    vals[moved] = clampSplit(moved, vals[moved]);
-    const others = SPLIT_KEYS.filter((k) => k !== moved);
-    const rest = 100 - vals[moved];
-    const sum = vals[others[0]] + vals[others[1]];
-    let first = sum > 0 ? Math.round((vals[others[0]] / sum) * rest) : Math.round(rest / 2);
-    first = clampSplit(others[0], first);
-    let second = rest - first;
-    second = clampSplit(others[1], second);
-    first = clampSplit(others[0], rest - second);
-    second = rest - first;
-    vals[others[0]] = first;
-    vals[others[1]] = second;
-  }
-  const needs = vals.needs;
-  const wants = vals.wants;
-  const savings = vals.savings;
-  els.needs.value = String(needs);
-  els.wants.value = String(wants);
-  els.savings.value = String(savings);
-  document.getElementById('needs-val').textContent = needs + '%';
-  document.getElementById('wants-val').textContent = wants + '%';
-  document.getElementById('savings-val').textContent = savings + '%';
-  const nAmt = (income * needs) / 100;
-  const wAmt = (income * wants) / 100;
-  const sAmt = (income * savings) / 100;
+  if (!SPLIT_KEYS.includes(moved)) return vals;
+  // The slider just moved keeps its value; moving the income slider leaves
+  // the split alone — only the amounts change.
+  const out = { ...vals, [moved]: clampSplit(moved, vals[moved]) };
+  return { ...out, ...shareRest(out, moved, 100 - out[moved]) };
+}
+
+function renderSplit(income, vals) {
+  const els = readSplitEls();
+  els.needs.value = String(vals.needs);
+  els.wants.value = String(vals.wants);
+  els.savings.value = String(vals.savings);
+  document.getElementById('needs-val').textContent = vals.needs + '%';
+  document.getElementById('wants-val').textContent = vals.wants + '%';
+  document.getElementById('savings-val').textContent = vals.savings + '%';
+  const nAmt = (income * vals.needs) / 100;
+  const wAmt = (income * vals.wants) / 100;
+  const sAmt = (income * vals.savings) / 100;
   document.getElementById('split-out').innerHTML =
     `<p><b>Needs:</b> ${money(nAmt)} a month</p>` +
     `<p><b>Wants:</b> ${money(wAmt)} a month</p>` +
     `<p><b>Savings:</b> ${money(sAmt)} a month — ${money(sAmt * 12)} in a year</p>`;
+  renderSplitNote(vals.savings, sAmt);
+}
+
+function renderSplitNote(savings, sAmt) {
   const note = document.getElementById('split-note');
   if (savings < 20) {
     note.textContent = 'Savings under 20% still helps — but see if a want can wait, so the future gets a bigger share.';
-  } else if (sAmt <= 0) {
-    note.textContent = 'That savings rate builds a real cushion — enter a take-home pay above to see how fast.';
-  } else {
-    // How fast the emergency fund actually fills at this savings amount.
-    const em = goals()[0];
-    const emLeft = Math.max(0, em.target - em.saved);
-    if (emLeft === 0) {
-      note.textContent = 'The emergency fund is already full — that savings rate is building the next goal instead.';
-    } else {
-      const months = Math.ceil(emLeft / sAmt);
-      note.textContent = `That savings rate builds a real cushion: at ${money(sAmt)} a month, the emergency fund's missing ${money(emLeft)} fills in about ${months} month${months === 1 ? '' : 's'}.`;
-    }
+    return;
   }
+  if (sAmt <= 0) {
+    note.textContent = 'That savings rate builds a real cushion — enter a take-home pay above to see how fast.';
+    return;
+  }
+  // How fast the emergency fund actually fills at this savings amount.
+  const em = goals()[0];
+  const emLeft = Math.max(0, em.target - em.saved);
+  if (emLeft === 0) {
+    note.textContent = 'The emergency fund is already full — that savings rate is building the next goal instead.';
+  } else {
+    const months = Math.ceil(emLeft / sAmt);
+    note.textContent = `That savings rate builds a real cushion: at ${money(sAmt)} a month, the emergency fund's missing ${money(emLeft)} fills in about ${months} month${months === 1 ? '' : 's'}.`;
+  }
+}
+
+function splitCalc(movedId) {
+  const els = readSplitEls();
+  if (!els.income || !els.needs) return;
+  const income = Number(els.income.value) || 0;
+  renderSplit(income, rebalanceSplit(readSplitValues(els), movedId));
 }
 
 function goalDateCalc() {
@@ -199,63 +226,82 @@ function wireCalculator() {
   });
 }
 
-// ---- delegated actions ------------------------------------------------------
+// ---- delegated actions --------------------------------------------------------
 
-document.addEventListener('click', (ev) => {
-  const btn = ev.target.closest('[data-action]');
-  if (!btn) return;
-  const action = btn.dataset.action;
-  if (action === 'delete-tx') {
+// One handler per button kind; the click listener only dispatches.
+const ACTIONS = {
+  'delete-tx': (btn) => {
     if (window.confirm('Delete this transaction?')) {
       deleteTransaction(btn.dataset.id);
       rerenderKeepScroll();
     }
-  } else if (action === 'toggle-bill') {
+  },
+  'toggle-bill': (btn) => {
     const paid = btn.textContent.trim().startsWith('Mark paid');
     setBillPaid(btn.dataset.id, paid);
     rerenderKeepScroll();
-  } else if (action === 'reset-all') {
+  },
+  'reset-all': () => {
     if (window.confirm('Reset all changes back to the sample household data?')) {
       resetAll();
       render();
     }
-  }
+  },
+};
+
+document.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-action]');
+  if (!btn) return;
+  const handler = ACTIONS[btn.dataset.action];
+  if (handler) handler(btn);
 });
 
-document.addEventListener('submit', (ev) => {
-  const form = ev.target;
-  if (form.id === 'add-tx') {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const amount = Number(fd.get('amount'));
-    const date = String(fd.get('date') || '2026-11-30');
+// ---- forms --------------------------------------------------------------------
+
+function formValues(form) {
+  const fd = new FormData(form);
+  const out = {};
+  for (const [k, v] of fd.entries()) out[k] = typeof v === 'string' ? v : String(v);
+  return out;
+}
+
+const FORMS = {
+  'add-tx': (form) => {
+    const v = formValues(form);
     addTransaction({
-      month: date.slice(0, 7),
-      date,
-      desc: String(fd.get('desc') || '').trim(),
-      cat: String(fd.get('cat')),
-      amount,
-      type: String(fd.get('type')),
+      month: String(v.date || '2026-11-30').slice(0, 7),
+      date: String(v.date || '2026-11-30'),
+      desc: String(v.desc || '').trim(),
+      cat: String(v.cat),
+      amount: Number(v.amount),
+      type: String(v.type),
     });
     document.getElementById('add-tx-msg').textContent = 'Added — the ledger, budget and dashboard all include it now.';
     render();
-  } else if (form.id === 'add-bill') {
-    ev.preventDefault();
-    const fd = new FormData(form);
+  },
+  'add-bill': (form) => {
+    const v = formValues(form);
     addBill({
-      name: String(fd.get('name') || '').trim(),
-      cat: String(fd.get('cat')),
-      amount: Number(fd.get('amount')),
-      dueDay: Number(fd.get('dueDay')),
+      name: String(v.name || '').trim(),
+      cat: String(v.cat),
+      amount: Number(v.amount),
+      dueDay: Number(v.dueDay),
     });
     document.getElementById('add-bill-msg').textContent = 'Bill added — it shows in the list above.';
     render();
-  } else if (form.classList.contains('goal-form')) {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    addToGoal(form.dataset.goal, Number(fd.get('amount')));
+  },
+  'goal-form': (form) => {
+    addToGoal(form.dataset.goal, Number(formValues(form).amount));
     render();
-  }
+  },
+};
+
+document.addEventListener('submit', (ev) => {
+  const form = ev.target;
+  const handler = FORMS[form.id] || (form.classList.contains('goal-form') ? FORMS['goal-form'] : null);
+  if (!handler) return;
+  ev.preventDefault();
+  handler(form);
 });
 
 document.addEventListener('change', (ev) => {

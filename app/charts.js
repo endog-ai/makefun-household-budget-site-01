@@ -3,9 +3,22 @@
 
 import { money0 } from './store.js';
 
-function polar(cx, cy, r, angleDeg) {
+function pointOnCircle(cx, cy, r, angleDeg) {
   const a = ((angleDeg - 90) * Math.PI) / 180;
   return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+
+// One donut slice as an SVG arc path, from `fromDeg` to `toDeg` around the
+// circle. A small gap is left at each end so neighbouring slices read apart.
+function slicePath(cx, cy, r, fromDeg, toDeg, gapDeg = 1.5) {
+  const [gx1, gy1] = pointOnCircle(cx, cy, r, fromDeg + gapDeg / 2);
+  const [gx2, gy2] = pointOnCircle(cx, cy, r, toDeg - gapDeg / 2);
+  const large = toDeg - fromDeg > 180 ? 1 : 0;
+  return `M ${gx1.toFixed(1)} ${gy1.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${gx2.toFixed(1)} ${gy2.toFixed(1)}`;
+}
+
+function fmt1(n) {
+  return n.toFixed(1);
 }
 
 // A donut of spending by category. segments: [{label, value, color}].
@@ -19,16 +32,8 @@ export function donut(segments, size = 220) {
   let arcs = '';
   for (const seg of segments) {
     if (seg.value <= 0 || total <= 0) continue;
-    const frac = seg.value / total;
-    const sweep = frac * 360;
-    const [x1, y1] = polar(cx, cy, r, angle);
-    const [x2, y2] = polar(cx, cy, r, angle + sweep);
-    const large = sweep > 180 ? 1 : 0;
-    // Leave a 1.5-degree gap between slices so each category reads apart.
-    const gap = 1.5;
-    const [gx1, gy1] = polar(cx, cy, r, angle + gap / 2);
-    const [gx2, gy2] = polar(cx, cy, r, angle + sweep - gap / 2);
-    arcs += `<path d="M ${gx1.toFixed(1)} ${gy1.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${gx2.toFixed(1)} ${gy2.toFixed(1)}" fill="none" stroke="${seg.color}" stroke-width="${stroke}" />`;
+    const sweep = (seg.value / total) * 360;
+    arcs += `<path d="${slicePath(cx, cy, r, angle, angle + sweep)}" fill="none" stroke="${seg.color}" stroke-width="${stroke}" />`;
     angle += sweep;
   }
   const top = segments.slice().sort((a, b) => b.value - a.value)[0];
@@ -41,25 +46,35 @@ export function donut(segments, size = 220) {
   </svg>`;
 }
 
+// The geometry of one vertical bar chart: every bar gets the same width,
+// the tallest value fills the inner height, and each bar keeps a minimum
+// height of 2 so a tiny value still shows.
+function barLayout(values, width, height, padTop, padBottom, gap) {
+  const max = Math.max(...values, 1);
+  const inner = height - padBottom - padTop;
+  const bw = (width - gap * (values.length - 1)) / values.length;
+  return values.map((v, i) => {
+    const bh = Math.max(2, (v / max) * inner);
+    const x = i * (bw + gap);
+    return { x, y: padTop + inner - bh, w: bw, h: bh };
+  });
+}
+
 // Vertical bars. bars: [{label, value, color?}], with a money scale.
 export function bars(bars, height = 180) {
-  const max = Math.max(...bars.map((b) => b.value), 1);
   const w = 560;
   const h = height;
   const padBottom = 26;
   const padTop = 26;
-  const inner = h - padBottom - padTop;
   const gap = 10;
-  const bw = (w - gap * (bars.length - 1)) / bars.length;
+  const layout = barLayout(bars.map((b) => b.value), w, h, padTop, padBottom, gap);
   let rects = '';
   let labels = '';
   bars.forEach((b, i) => {
-    const bh = Math.max(2, (b.value / max) * inner);
-    const x = i * (bw + gap);
-    const y = padTop + inner - bh;
-    rects += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${b.color || '#2e6b4f'}"><title>${b.label}: ${money0(b.value)}</title></rect>`;
-    rects += `<text x="${(x + bw / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" class="bar-value">${money0(b.value)}</text>`;
-    labels += `<text x="${(x + bw / 2).toFixed(1)}" y="${(h - 8).toFixed(1)}" text-anchor="middle" class="bar-label">${b.label}</text>`;
+    const g = layout[i];
+    rects += `<rect x="${fmt1(g.x)}" y="${fmt1(g.y)}" width="${fmt1(g.w)}" height="${fmt1(g.h)}" rx="4" fill="${b.color || '#2e6b4f'}"><title>${b.label}: ${money0(b.value)}</title></rect>`;
+    rects += `<text x="${fmt1(g.x + g.w / 2)}" y="${fmt1(g.y - 6)}" text-anchor="middle" class="bar-value">${money0(b.value)}</text>`;
+    labels += `<text x="${fmt1(g.x + g.w / 2)}" y="${fmt1(h - 8)}" text-anchor="middle" class="bar-label">${b.label}</text>`;
   });
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Bar chart" class="barchart" preserveAspectRatio="xMidYMid meet">${rects}${labels}</svg>`;
 }
