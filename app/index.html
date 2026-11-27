@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeLedger — Household Budget</title>
+<meta name="description" content="HomeLedger: a household budget site. Income, spending, bills, savings goals and reports for a family of four — all in the browser, no account, no network.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4d38'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle' fill='%23d98e32'%3E%E2%8C%82%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="site-head">
+  <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">⌂</span> HomeLedger</a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="#/" data-route="dash">Dashboard</a>
+    <a href="#/budget" data-route="budget">Budget</a>
+    <a href="#/transactions" data-route="tx">Transactions</a>
+    <a href="#/bills" data-route="bills">Bills</a>
+    <a href="#/goals" data-route="goals">Goals</a>
+    <a href="#/reports" data-route="reports">Reports</a>
+    <a href="#/calculator" data-route="calc">Calculator</a>
+  </nav>
+</header>
+<main id="app" aria-live="polite"></main>
+<footer class="site-foot">
+  <p><b>HomeLedger</b> — a household budget site for the Alvarez family, November 2026.
+  Every figure is computed from one ledger, and everything you change is saved in
+  your own browser. No account, no network, no tracking.</p>
+  <p><a href="#/calculator">Budget calculator</a> · <a href="#/reports">Reports</a> ·
+  <a href="#/goals">Savings goals</a> · <button class="linklike" data-action="reset-all">Reset demo data</button></p>
+  <p class="muted small">Made for a family of four keeping its budget. Sample household data — replace it with your own.</p>
+</footer>
+</body>
+</html>
