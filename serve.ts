@@ -28,36 +28,46 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname;
+function mimeFor(file) {
+  return MIME[extname(file).toLowerCase()] ?? 'application/octet-stream';
+}
+
+// Resolve a request path inside the app root. Returns null for anything
+// that would escape the root (a traversal attempt) or that is not a file.
+function resolveInRoot(pathname) {
+  let file;
   try {
-    pathname = decodeURIComponent(url.pathname);
+    file = resolve(join(root, normalize(decodeURIComponent(pathname))));
   } catch {
-    response.writeHead(400).end('bad request');
-    return;
+    return null;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
-    return;
-  }
-  let size;
+  if (file !== root && !file.startsWith(root + sep)) return null;
   try {
     const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
+    if (!stats.isFile()) return null;
+    return { file, size: stats.size };
   } catch {
+    return null;
+  }
+}
+
+createServer((request, response) => {
+  const url = new URL(request.url ?? '/', 'http://localhost');
+  let pathname = url.pathname;
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const found = resolveInRoot(pathname);
+  if (!found) {
+    // A malformed URI and a missing file both land here: 404 either way,
+    // and the server never leaks whether the path was the problem.
     response.writeHead(404).end('not found');
     return;
   }
   response.writeHead(200, {
-    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': size,
+    'content-type': mimeFor(found.file),
+    'content-length': found.size,
     'cache-control': 'no-store',
   });
-  createReadStream(file).pipe(response);
+  createReadStream(found.file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
   console.log(`app/ is on http://localhost:${port}`);
 });

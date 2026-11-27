@@ -23,12 +23,11 @@ if (existsSync(join(here, 'screenshots'))) {
 // The scorer's own caps: only text_max_bytes shapes the bytes; the others
 // refuse an entry the scorer would refuse (more than 4 screenshots or one
 // over 256 KiB; more than 993 files and directories in app/ or 16 MiB).
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    app_max_files: 993,
-    app_max_bytes: 16777216,
-  }),
-);
+const DOSSIER_LIMITS = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  app_max_files: 993,
+  app_max_bytes: 16777216,
+};
+
+writeFileSync(join(out, 'dossier.json'), buildDossier(out, DOSSIER_LIMITS));
